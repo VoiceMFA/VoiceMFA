@@ -133,6 +133,7 @@ async def read_root(request: Request):
     return templates.TemplateResponse(request, "index.html")
 
 
+
 @app.post("/signup")
 async def signup(
     username: str = Form(...),
@@ -166,7 +167,11 @@ async def signup(
      
     return RedirectResponse("/login", status_code=status.HTTP_302_FOUND)
  
-    
+@app.get("/verified", response_class=HTMLResponse)
+@requires(["password", "voice"])
+async def verified_page(request: Request):
+    return templates.TemplateResponse(request, "verified.html")
+
 
 @app.get("/record", response_class=HTMLResponse)
 @requires("password")
@@ -214,38 +219,41 @@ async def compare_page(request: Request):
     return templates.TemplateResponse(request, "popup.html")
 
 @app.post("/compare")
+@requires("password")
 async def compare(request: Request, duration: int = Form(...)):
-    username = request.cookies.get("username")
-    if username:
-        try:
-            # Record audio
-            audio_bytes = await record_audio(duration)
-            
-            # Upload audio to S3 in the fake folder
-            bucket_name = f"{BUCKET_PREFIX}-{username.lower().replace('_', '-')}"
-            folder_path = "fake/"
-            file_name = "fake.wav"
-            
-            if upload_audio_to_s3(audio_bytes, bucket_name, f"{folder_path}{file_name}"):
-                # Fetch real and fake audio files from S3
-                real_wavs = fetch_audio_from_s3(bucket_name, "real/")
-                fake_wavs = fetch_audio_from_s3(bucket_name, folder_path)
+    request.session.pop("voice_verified", None)
+    try:
+        # Record audio
+        audio_bytes = await record_audio(duration)
+        username = request.session["username"]
+        
+        # Upload audio to S3 in the fake folder
+        bucket_name = f"{BUCKET_PREFIX}-{username.lower().replace('_', '-')}"
+        folder_path = "fake/"
+        file_name = "fake.wav"
+        
+        if upload_audio_to_s3(audio_bytes, bucket_name, f"{folder_path}{file_name}"):
+            # Fetch real and fake audio files from S3
+            real_wavs = fetch_audio_from_s3(bucket_name, "real/")
+            fake_wavs = fetch_audio_from_s3(bucket_name, folder_path)
 
-                # Compute similarity scores
-                similarity_scores = compute_similarity(real_wavs, fake_wavs)
+            # Compute similarity scores
+            similarity_scores = compute_similarity(real_wavs, fake_wavs)
 
-                if any(score < 0.8 for score in similarity_scores):
-                    logging.debug("Deleting fake audio folder...")
-                    delete_folder_from_s3(bucket_name, folder_path)
-                    return JSONResponse(content={"redirect": "/login"})
-                else:
-                    delete_folder_from_s3(bucket_name, folder_path)
-                    return JSONResponse(content={"redirect": "/record"})
+            if any(score < 0.8 for score in similarity_scores):
+                logging.debug("Deleting fake audio folder...")
+                delete_folder_from_s3(bucket_name, folder_path)
+                request.session.clear()
+                return JSONResponse(content={"redirect": "/login"})
             else:
-                return JSONResponse(content={"message": "Failed to upload audio."}, status_code=500)
-        except Exception as e:
-            logging.error(f"Error occurred: {str(e)}")
-            return JSONResponse(content={"message": f"Failed to upload audio: {str(e)}"}, status_code=500)
+                request.session["voice_verified"] = True
+                delete_folder_from_s3(bucket_name, folder_path)
+                return JSONResponse(content={"redirect": "/verified"})
+        else:
+            return JSONResponse(content={"message": "Failed to upload audio."}, status_code=500)
+    except Exception as e:
+        logging.error(f"Error occurred: {str(e)}")
+        return JSONResponse(content={"message": f"Failed to upload audio: {str(e)}"}, status_code=500)
     else:
         return JSONResponse(content={"message": "Username cookie not found."}, status_code=400)
 
