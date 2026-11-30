@@ -134,6 +134,11 @@ async def read_root(request: Request):
     return templates.TemplateResponse(request, "index.html")
 
 
+@app.get("/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", status_code=status.HTTP_302_FOUND)
+
 
 @app.post("/signup")
 async def signup(
@@ -184,13 +189,28 @@ async def verified_page(request: Request):
 async def record_page(request: Request):
     return templates.TemplateResponse(request, "samplePage.html")
 
+def has_enrolled_voice(bucket):
+    try:
+        response = s3.list_objects_v2(Bucket=bucket, Prefix="real/", MaxKeys=1)
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "NoSuchBucket":
+            return False
+        raise
+    return response["KeyCount"] > 0
 
 
 @app.post("/record")
 @requires("password")
 async def record(request: Request, duration: int = Form(...)):
-    username = request.user.display_name  
+    username = request.user.display_name
+    bucket_name = f"{BUCKET_PREFIX}-{username}"
+    
     try:
+        if has_enrolled_voice(bucket_name) and "voice" not in request.auth.scopes:
+            return JSONResponse(
+                content={"message": "A voice is already enrolled. Verify your voice first."},
+                status_code=403,
+            )
         # Record audio
         audio_bytes = await record_audio(duration)
         
@@ -198,7 +218,7 @@ async def record(request: Request, duration: int = Form(...)):
         bucket_name = f"{BUCKET_PREFIX}-{username.lower().replace('_', '-')}"
         file_name = f"real.wav"  
         folder_path = "real/"  
-
+        
         # Create bucket if it doesn't exist
         try:
             s3.create_bucket(Bucket=bucket_name, CreateBucketConfiguration={'LocationConstraint': 'eu-west-1'})
@@ -207,7 +227,9 @@ async def record(request: Request, duration: int = Form(...)):
                 pass  # Bucket already exists, proceed with the upload
             else:
                 return JSONResponse(content={"message": f"Failed to create bucket: {str(e)}"}, status_code=500)
-        
+
+
+
         # Upload the WAV data to S3
         if upload_audio_to_s3(audio_bytes, bucket_name, f"{folder_path}{file_name}"):
             return JSONResponse(content={"message": "Audio uploaded successfully."})
