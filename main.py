@@ -21,7 +21,7 @@ from starlette.authentication import (
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.authentication import requires
 import os
-
+import re
 class SessionAuthBackend(AuthenticationBackend):
     async def authenticate(self, conn):
         username = conn.session.get("username")
@@ -41,6 +41,7 @@ class SessionAuthBackend(AuthenticationBackend):
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
+USERNAME_RE = re.compile(r"^[a-z0-9-]{3,30}$")
 
 dynamodb = boto3.client('dynamodb')
 s3 = boto3.client('s3')
@@ -142,6 +143,11 @@ async def signup(
 ):
     if password != psw_repeat:
         return JSONResponse(content={"message": "Passwords do not match."}, status_code=400)
+
+    username = username.strip().lower()
+    if not USERNAME_RE.fullmatch(username):
+        return JSONResponse(content={"message": "Username must be 3-30 characters: lowercase letters, numbers, hyphens."}, status_code=400)
+
     
     password_bytes = password.encode("utf-8")
     hashed = bcrypt.hashpw(password_bytes, bcrypt.gensalt())
@@ -254,8 +260,6 @@ async def compare(request: Request, duration: int = Form(...)):
     except Exception as e:
         logging.error(f"Error occurred: {str(e)}")
         return JSONResponse(content={"message": f"Failed to upload audio: {str(e)}"}, status_code=500)
-    else:
-        return JSONResponse(content={"message": "Username cookie not found."}, status_code=400)
 
 
 
@@ -265,6 +269,7 @@ async def login_page(request: Request):
 @app.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
     # Query DynamoDB to check if user exists and password matches
+    username = username.strip().lower()
     response = dynamodb.get_item(
         TableName=TABLE_NAME,
         Key={'username': {'S': username}}
