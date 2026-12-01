@@ -206,6 +206,8 @@ async def record(request: Request, duration: int = Form(...)):
     bucket_name = f"{BUCKET_PREFIX}-{username}"
     
     try:
+        if not 1 <= duration <= 30:
+                            return JSONResponse(content={"message": "Duration needs to be between 1 and 30 seconds"}, status_code=400)
         if has_enrolled_voice(bucket_name) and "voice" not in request.auth.scopes:
             return JSONResponse(
                 content={"message": "A voice is already enrolled. Verify your voice first."},
@@ -264,28 +266,33 @@ async def compare(request: Request, duration: int = Form(...)):
         folder_path = "fake/"
         file_name = "fake.wav"
         
-        if upload_audio_to_s3(audio_bytes, bucket_name, f"{folder_path}{file_name}"):
-            # Fetch real and fake audio files from S3
-            real_wavs = fetch_audio_from_s3(bucket_name, "real/")
-            fake_wavs = fetch_audio_from_s3(bucket_name, folder_path)
-
-            # Compute similarity scores
-            similarity_scores = compute_similarity(real_wavs, fake_wavs)
-
-            if any(score < 0.8 for score in similarity_scores):
-                logging.debug("Deleting fake audio folder...")
-                delete_folder_from_s3(bucket_name, folder_path)
-                request.session.clear()
-                return JSONResponse(content={"redirect": "/login"})
-            else:
-                request.session["voice_verified"] = True
-                delete_folder_from_s3(bucket_name, folder_path)
-                return JSONResponse(content={"redirect": "/verified"})
-        else:
+        if not upload_audio_to_s3(audio_bytes, bucket_name, f"{folder_path}{file_name}"):
             return JSONResponse(content={"message": "Failed to upload audio."}, status_code=500)
+
+        # Fetch real and fake audio files from S3
+        real_wavs = fetch_audio_from_s3(bucket_name, "real/")
+        if not real_wavs:
+            return JSONResponse(content={"message": "No enrolled voice found. Please enrol first."}, status_code=400)
+        
+        fake_wavs = fetch_audio_from_s3(bucket_name, folder_path)
+
+        # Compute similarity scores
+        similarity_scores = compute_similarity(real_wavs, fake_wavs)
+
+        if any(score < 0.8 for score in similarity_scores):
+            request.session.clear()
+            return JSONResponse(content={"redirect": "/login"})
+        request.session["voice_verified"] = True
+        return JSONResponse(content={"redirect": "/verified"})
+
     except Exception as e:
-        logging.error(f"Error occurred: {str(e)}")
-        return JSONResponse(content={"message": f"Failed to upload audio: {str(e)}"}, status_code=500)
+        logging.exception("Voice comparison failed")
+        return JSONResponse(content={"message": "Voice comparison failed."}, status_code=500)
+    finally:
+        try:
+            delete_folder_from_s3(bucket_name, folder_path)
+        except ClientError:
+            logging.exception("Could not clean up the fake folder")
 
 
 
