@@ -251,6 +251,10 @@ async def compare_page(request: Request):
 async def compare(request: Request, duration: int = Form(...)):
     request.session.pop("voice_verified", None)
     try:
+
+        if not 1 <= duration <= 30:
+            return JSONResponse(content={"message": "Duration needs to be between 1 and 30 seconds"}, status_code=400)
+
         # Record audio
         audio_bytes = await record_audio(duration)
         username = request.session["username"]
