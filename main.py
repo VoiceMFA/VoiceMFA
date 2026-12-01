@@ -305,13 +305,13 @@ async def login(request: Request, username: str = Form(...), password: str = For
             request.session["password_verified"] = True
             bucket_name = f"{BUCKET_PREFIX}-{username.lower().replace('_', '-')}"
             try:
-                s3.head_bucket(Bucket=bucket_name)
-                return RedirectResponse("/compare", status_code=status.HTTP_302_FOUND)
-            except ClientError as e:
-                if e.response['Error']['Code'] == '404':
-                    return RedirectResponse("/record", status_code=status.HTTP_302_FOUND)
+                if has_enrolled_voice(bucket_name):
+                    return RedirectResponse("/compare", status_code=status.HTTP_302_FOUND)
                 else:
-                    return JSONResponse(content={"message": f"Failed to check bucket: {str(e)}"}, status_code=500)
-    
+                    return RedirectResponse("/record", status_code=status.HTTP_302_FOUND)
+            except ClientError as e:
+                logging.exception("Failed to check enrolment status")
+                return JSONResponse(content={"message": "Could not check enrolment status."}, status_code=500)
+        
     # Authentication failed or user not found
     return JSONResponse(content={"message": "Invalid username or password"}, status_code=401)
